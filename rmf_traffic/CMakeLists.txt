@@ -69,8 +69,6 @@ if(BUILD_TESTING AND ament_cmake_catch2_FOUND AND ament_cmake_uncrustify_FOUND)
   endif()
 
   target_include_directories(test_rmf_traffic
-    PUBLIC
-      "${Eigen3_INCLUDE_DIRS}"
     PRIVATE
       $<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/>
   )
@@ -98,6 +96,7 @@ target_link_libraries(rmf_traffic
   PUBLIC
     rmf_utils::rmf_utils
     Threads::Threads
+    Eigen3::Eigen
   PRIVATE
     ${FCL_LIBRARIES}
 )
@@ -106,7 +105,6 @@ target_include_directories(rmf_traffic
   PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
-    ${EIGEN3_INCLUDE_DIRS}
 )
 
 # Create cmake config files
