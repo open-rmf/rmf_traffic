@@ -29,6 +29,7 @@
 #include <rmf_utils/optional.hpp>
 
 #include <atomic>
+#include <unordered_set>
 
 namespace rmf_traffic {
 namespace agv {
@@ -266,6 +267,13 @@ public:
 
     /// Get the dependency resolution for generated plans.
     Duration dependency_resolution() const;
+
+    /// Set waypoint indices that the planner should avoid traversing unless
+    /// the waypoint is the plan's goal (or the robot starts there).
+    Options& avoid_waypoints(std::unordered_set<std::size_t> waypoints);
+
+    /// Get the set of waypoint indices that the planner should avoid.
+    const std::unordered_set<std::size_t>& avoid_waypoints() const;
 
     class Implementation;
   private:

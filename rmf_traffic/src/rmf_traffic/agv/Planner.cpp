@@ -166,6 +166,7 @@ public:
 
   std::optional<Duration> dependency_window = std::chrono::seconds(30);
   Duration dependency_resolution = std::chrono::milliseconds(1000);
+  std::unordered_set<std::size_t> avoid_waypoints = {};
 
 };
 
@@ -327,6 +328,21 @@ auto Planner::Options::dependency_resolution(Duration value) -> Options&
 Duration Planner::Options::dependency_resolution() const
 {
   return _pimpl->dependency_resolution;
+}
+
+//==============================================================================
+auto Planner::Options::avoid_waypoints(
+  std::unordered_set<std::size_t> waypoints) -> Options&
+{
+  _pimpl->avoid_waypoints = std::move(waypoints);
+  return *this;
+}
+
+//==============================================================================
+const std::unordered_set<std::size_t>&
+Planner::Options::avoid_waypoints() const
+{
+  return _pimpl->avoid_waypoints;
 }
 
 //==============================================================================
