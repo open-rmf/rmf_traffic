@@ -1515,6 +1515,17 @@ public:
     const Traversal& traversal,
     SearchQueue& queue) const
   {
+    if (!_avoid_waypoints.empty())
+    {
+      const auto& lanes = _supergraph->original().lanes;
+      for (const auto lane_index : traversal.traversed_lanes)
+      {
+        const auto wp = lanes[lane_index].exit().waypoint_index();
+        if (wp != _goal_waypoint && _avoid_waypoints.count(wp) > 0)
+          return;
+      }
+    }
+
     const auto initial_waypoint_index = top->waypoint.value();
     const auto& initial_waypoint =
       _supergraph->original().waypoints[initial_waypoint_index];
@@ -1991,9 +2002,10 @@ public:
       expand_hold(top, queue);
     }
 
-    if (!_validator)
+    if (!_validator && _avoid_waypoints.empty())
     {
-      // If we don't have a validator, then we can jump straight to the solution
+      // If we don't have a validator and no waypoints to avoid, then we can
+      // jump straight to the solution
       expand_freely(top, queue);
       return;
     }
@@ -2416,6 +2428,7 @@ public:
     _interrupter(options.interrupter()),
     _dependency_window(options.dependency_window()),
     _dependency_resolution(options.dependency_resolution()),
+    _avoid_waypoints(options.avoid_waypoints()),
     _traversal_cost_per_meter(traversal_cost_per_meter),
     _already_expanded(4093, EntryHash(_supergraph->original().lanes.size()))
   {
@@ -2648,6 +2661,7 @@ private:
   std::function<bool()> _interrupter;
   std::optional<Duration> _dependency_window;
   Duration _dependency_resolution;
+  std::unordered_set<std::size_t> _avoid_waypoints;
   double _w_nom;
   double _alpha_nom;
   double _rotation_threshold;
@@ -2780,6 +2794,50 @@ State DifferentialDrivePlanner::initiate(
 
   auto& internal = static_cast<InternalState&>(*state.internal);
   const auto& goal = state.conditions.goal;
+  const auto& avoid_waypoints = state.conditions.options.avoid_waypoints();
+
+  // Catch unreachable goals upfront so A* cannot loop over timestamps.
+  if (!avoid_waypoints.empty())
+  {
+    const auto& graph = _supergraph->original();
+    const auto& closures = _supergraph->closures();
+    const std::size_t goal_wp = goal.waypoint();
+    std::vector<std::size_t> bfs;
+    std::unordered_set<std::size_t> visited;
+    bool reachable = false;
+    for (const auto& start : starts)
+    {
+      const std::size_t s = start.waypoint();
+      if (s == goal_wp)
+      {
+        reachable = true;
+        break;
+      }
+      if (visited.insert(s).second)
+        bfs.push_back(s);
+    }
+    for (std::size_t i = 0; !reachable && i < bfs.size(); ++i)
+    {
+      for (const auto lane_index : graph.lanes_from[bfs[i]])
+      {
+        if (closures.is_closed(lane_index))
+          continue;
+        const std::size_t next = graph.lanes[lane_index].exit().waypoint_index();
+        if (next == goal_wp)
+        {
+          reachable = true;
+          break;
+        }
+        if (avoid_waypoints.count(next) == 0 && visited.insert(next).second)
+          bfs.push_back(next);
+      }
+    }
+    if (!reachable)
+    {
+      state.issues.disconnected = true;
+      return state;
+    }
+  }
 
   ScheduledDifferentialDriveExpander expander{
     state.internal.get(),

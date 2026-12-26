@@ -4028,3 +4028,137 @@ SCENARIO("Test dependencies", "[deps]")
   CHECK(found_waypoint_on_1);
   CHECK(found_waypoint_on_3);
 }
+
+//==============================================================================
+SCENARIO("Test avoid_waypoints")
+{
+  // Straight line 0 -- 1 -- 2 (Supergraph merges 0->1->2 into one traversal)
+  // Detour        0 -- 3 -- 4 -- 2
+  // Dead-end spur 1 -- 5 (only reachable through 1)
+  const std::string test_map = "test_map";
+  rmf_traffic::agv::Graph graph;
+  graph.add_waypoint(test_map, {0, 0});   // 0
+  graph.add_waypoint(test_map, {5, 0});   // 1 (special waypoint)
+  graph.add_waypoint(test_map, {10, 0});  // 2
+  graph.add_waypoint(test_map, {0, 5});   // 3
+  graph.add_waypoint(test_map, {10, 5});  // 4
+  graph.add_waypoint(test_map, {5, -5});  // 5
+
+  auto add_bidir_lane = [&](const std::size_t w0, const std::size_t w1)
+    {
+      graph.add_lane(w0, w1);
+      graph.add_lane(w1, w0);
+    };
+
+  add_bidir_lane(0, 1);
+  add_bidir_lane(1, 2);
+  add_bidir_lane(0, 3);
+  add_bidir_lane(3, 4);
+  add_bidir_lane(4, 2);
+  add_bidir_lane(1, 5);
+
+  const auto shape = rmf_traffic::geometry::make_final_convex<
+    rmf_traffic::geometry::Circle>(0.5);
+  const rmf_traffic::Profile profile{shape};
+  const rmf_traffic::agv::VehicleTraits traits{
+    {1.0, 0.5},
+    {1.0, 0.5},
+    profile
+  };
+
+  const auto t0 = rmf_traffic::Time(rmf_traffic::Duration(0));
+  const auto database = std::make_shared<rmf_traffic::schedule::Database>();
+  const auto validator = rmf_utils::make_clone<
+    rmf_traffic::agv::ScheduleRouteValidator>(database, 0, profile);
+
+  rmf_traffic::agv::Planner planner{
+    rmf_traffic::agv::Planner::Configuration{graph, traits},
+    rmf_traffic::agv::Plan::Options{nullptr}
+  };
+
+  auto visits = [&](const rmf_traffic::agv::Plan& plan, std::size_t wp_index)
+    {
+      for (const auto& wp : plan.get_waypoints())
+      {
+        if (wp.graph_index() == wp_index)
+          return true;
+
+        for (const auto lane_index : wp.approach_lanes())
+        {
+          const auto& lane = graph.get_lane(lane_index);
+          if (lane.entry().waypoint_index() == wp_index
+            || lane.exit().waypoint_index() == wp_index)
+          {
+            return true;
+          }
+        }
+      }
+      return false;
+    };
+
+  WHEN("no waypoints are avoided")
+  {
+    const auto result = planner.plan({t0, 0, 0.0}, 2);
+    REQUIRE(result);
+    CHECK(visits(*result, 1));
+    CHECK_FALSE(visits(*result, 3));
+  }
+
+  WHEN("middle straight-line waypoint 1 is avoided without a validator")
+  {
+    rmf_traffic::agv::Plan::Options options{nullptr};
+    options.avoid_waypoints({1});
+    const auto result = planner.plan({t0, 0, 0.0}, 2, options);
+    REQUIRE(result);
+    CHECK_FALSE(visits(*result, 1));
+    CHECK(visits(*result, 3));
+    CHECK(visits(*result, 4));
+  }
+
+  WHEN("middle straight-line waypoint 1 is avoided with a validator")
+  {
+    rmf_traffic::agv::Plan::Options options{validator};
+    options.avoid_waypoints({1});
+    const auto result = planner.plan({t0, 0, 0.0}, 2, options);
+    REQUIRE(result);
+    CHECK_FALSE(visits(*result, 1));
+    CHECK(visits(*result, 3));
+    CHECK(visits(*result, 4));
+  }
+
+  WHEN("avoided waypoint 1 is the goal")
+  {
+    rmf_traffic::agv::Plan::Options options{nullptr};
+    options.avoid_waypoints({1});
+    const auto result = planner.plan({t0, 0, 0.0}, 1, options);
+    REQUIRE(result);
+    CHECK(visits(*result, 1));
+  }
+
+  WHEN("avoided waypoint 1 is the start")
+  {
+    rmf_traffic::agv::Plan::Options options{nullptr};
+    options.avoid_waypoints({1});
+    const auto result = planner.plan({t0, 1, 0.0}, 2, options);
+    REQUIRE(result);
+    CHECK(visits(*result, 2));
+  }
+
+  WHEN("goal is only reachable through avoided waypoint 1")
+  {
+    rmf_traffic::agv::Plan::Options options{nullptr};
+    options.avoid_waypoints({1});
+    const auto result = planner.plan({t0, 0, 0.0}, 5, options);
+    CHECK_FALSE(result);
+    CHECK(result.disconnected());
+  }
+
+  WHEN("goal is only reachable through avoided waypoint 1 with a validator")
+  {
+    rmf_traffic::agv::Plan::Options options{validator};
+    options.avoid_waypoints({1});
+    const auto result = planner.plan({t0, 0, 0.0}, 5, options);
+    CHECK_FALSE(result);
+    CHECK(result.disconnected());
+  }
+}
